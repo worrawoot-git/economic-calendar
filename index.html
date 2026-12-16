@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ปฏิทินตัวเลขเศรษฐกิจ</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#eef2f5;--card:#fff;--ink:#14283c;--mute:#5b6b7b;--line:#d5dde4;--acc:#0b6e8a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a25;--card:#172533;--ink:#e6eef5;--mute:#9fb0c0;--line:#2c3e50;--acc:#4fc1dd;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 'IBM Plex Sans Thai',sans-serif}
+main{max-width:1100px;margin:auto;padding:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+h1{font-size:26px;margin:8px 0}h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:0}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px 10px}
+button{cursor:pointer;border-color:var(--acc);color:var(--acc)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:8px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cal b{text-align:center;color:var(--mute);font-weight:600}
+.cal button{min-height:52px;border-color:var(--line);color:var(--ink);padding:2px}
+.cal button small{display:block;color:var(--acc)}
+.cal button:disabled{opacity:.4;cursor:default}
+.cal button.on{background:var(--acc);color:var(--card)}.cal button.on small{color:var(--card)}
+.wrap{overflow:auto;max-height:420px}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:16px;margin-top:16px}
+.note{color:var(--mute);font-size:13px}
+main{max-width:1400px}
+.top{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:16px}
+@media(max-width:900px){.top{grid-template-columns:1fr}}
+.cal{grid-template-columns:repeat(7,minmax(0,1fr))}
+.cal button{min-height:92px;text-align:left;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden}
+.cal button small{font-size:11px;line-height:1.5;white-space:nowrap}
+#list{max-height:600px;overflow:auto}
+#list div{border-bottom:1px solid var(--line);padding:6px 0;cursor:pointer;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<h1>ปฏิทินตัวเลขเศรษฐกิจ</h1>
+
+<section>
+  <div class="bar">
+    <span>
+      <select id="country"><option value="">ทุกประเทศ</option></select>
+      <select id="kind"><option value="">ทุกตัวชี้วัด</option></select>
+      <select id="impact"><option value="1">สำคัญสูง + กลาง</option><option value="0">สำคัญสูง</option><option value="2">ทั้งหมด</option></select>
+      <button id="refresh">โหลดข้อมูลล่าสุด</button>
+      
+    </span>
+  </div>
+  <div id="status" class="note"></div>
+</section>
+
+<div class="top">
+<section>
+  <div class="bar"><button id="prev">‹ เดือนก่อน</button><h2 id="month"></h2><button id="next">เดือนถัดไป ›</button></div>
+  <div class="cal" id="cal"></div>
+</section>
+<section>
+  <h2>รายการประกาศเดือนนี้</h2>
+  <div id="list"></div>
+</section>
+</div>
+
+<section>
+  <h2 id="dayTitle">เลือกวันในปฏิทิน</h2>
+  <div id="dayTable"></div>
+  <div class="grid" id="dayCharts"></div>
+</section>
+
+<section>
+  <h2>ข้อมูลย้อนหลังรายประเทศ (DBnomics และ World Bank)</h2>
+  <p class="note">รวบรวมจาก BIS, BLS, ISM (รายเดือน) และ World Bank (GDP กับการว่างงาน รายปี) ข้อมูลมักช้ากว่าการประกาศจริง โปรดดูงวดล่าสุดในตาราง</p>
+  <div id="history"></div>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const COLORS=['#0b6e8a','#e08a1e','#7a5cc2','#2f9e5b','#c8475d','#6b7c8f','#b0891a','#1f4fa0','#8a4b2d'];
+const esc=v=>String(v??'–').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const dayKey=d=>new Date(d).toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'});
+const time=d=>new Date(d).toLocaleTimeString('th-TH',{timeZone:'Asia/Bangkok',hour:'2-digit',minute:'2-digit'});
+let events=[],view=new Date(),selected='';
+
+/* ตาราง + Excel */
+function addTable(box,title,rows){
+  const d=document.createElement('div'),cols=Object.keys(rows[0]);
+  d.innerHTML=`<div class="bar"><h3>${esc(title)}</h3><button>ดาวน์โหลด Excel</button></div><div class="wrap"><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${rows.map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  d.querySelector('button').onclick=()=>{
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),'data');
+    XLSX.writeFile(wb,title.replace(/[\\/:*?"<>|]/g,'-')+'.xlsx');
+  };
+  box.appendChild(d);
+}
+/* กราฟ + PNG (พื้นหลังขาว) */
+const whiteBg={id:'bg',beforeDraw(c){const x=c.ctx;x.save();x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.restore()}};
+function addChart(box,title,type,labels,datasets,extra={}){
+  const d=document.createElement('div');
+  d.innerHTML=`<div class="bar"><h3>${esc(title)}</h3><button>ดาวน์โหลด PNG</button></div><canvas></canvas>`;
+  box.appendChild(d);
+  const round=type==='doughnut';
+  const chart=new Chart(d.querySelector('canvas'),{type,plugins:[whiteBg],
+    data:{labels,datasets:datasets.map((s,i)=>({backgroundColor:round?COLORS:COLORS[i%9],borderColor:round?'#fff':COLORS[i%9],pointRadius:0,...s}))},
+    options:{color:'#14283c',animation:false,plugins:{title:{display:true,text:title,color:'#14283c'}},
+      scales:round?{}:{x:{ticks:{color:'#14283c'}},y:{ticks:{color:'#14283c'}}},...extra}});
+  d.querySelector('button').onclick=()=>{
+    const a=document.createElement('a');a.href=chart.toBase64Image();a.download=title.replace(/[\\/:*?"<>|]/g,'-')+'.png';a.click();
+  };
+}
+function clear(box){box.querySelectorAll('canvas').forEach(c=>Chart.getChart(c)?.destroy());box.innerHTML=''}
+
+/* ปฏิทิน */
+function drawCalendar(){
+  const y=view.getFullYear(),m=view.getMonth(),cal=$('cal');
+  $('month').textContent=view.toLocaleDateString('th-TH',{month:'long',year:'numeric'});
+  cal.innerHTML=['อา','จ','อ','พ','พฤ','ศ','ส'].map(d=>`<b>${d}</b>`).join('')+'<span></span>'.repeat(new Date(y,m,1).getDay());
+  for(let i=1;i<=new Date(y,m+1,0).getDate();i++){
+    const k=`${y}-${String(m+1).padStart(2,'0')}-${String(i).padStart(2,'0')}`;
+    const n=shown().filter(e=>e.day===k).length;
+    const b=document.createElement('button');
+    const day=shown().filter(e=>e.day===k).sort((a,c)=>rank(a)-rank(c));
+    b.innerHTML=i+day.slice(0,3).map(e=>`<small>${esc(e.country+' '+tag(e.title))}</small>`).join('')+(day.length>3?`<small>+${day.length-3}</small>`:'');
+    b.disabled=!n;if(k===selected)b.className='on';
+    b.onclick=()=>showDay(k);cal.appendChild(b);
+  }
+  const prefix=`${y}-${String(m+1).padStart(2,'0')}`,box=$('list');box.innerHTML='';
+  shown().filter(e=>e.day.startsWith(prefix)).sort((a,c)=>new Date(c.datetime_utc)-new Date(a.datetime_utc)).forEach(e=>{
+    const d=document.createElement('div');
+    d.innerHTML=`<b>${esc(e.day.slice(8))} · ${time(e.datetime_utc)} · ${esc(e.country)}</b><br>${esc(e.title)}<br><span class="note">จริง ${esc(e.actual||'–')} / คาด ${esc(e.forecast||'–')} / ก่อน ${esc(e.previous||'–')}</span>`;
+    d.onclick=()=>showDay(e.day);box.appendChild(d);
+  });
+  if(!box.children.length)box.textContent='ยังไม่มีข้อมูลเดือนนี้';
+}
+const TAGS=[[/pmi/i,'PMI'],[/cpi|inflation|pce/i,'เงินเฟ้อ'],[/non-?farm|payroll|unemploy|employment|jobless/i,'จ้างงาน'],[/rate decision|cash rate|bank rate|funds rate|policy rate|refinancing/i,'ดอกเบี้ย'],[/gdp/i,'GDP'],[/retail/i,'ค้าปลีก'],[/balance of trade|exports|imports/i,'การค้า'],[/industrial|manufacturing prod/i,'อุตสาหกรรม']];
+const tag=t=>(TAGS.find(x=>x[0].test(t))||[0,t.slice(0,12)])[1];
+const rank=e=>({High:0,Medium:1,Low:2}[e.impact]??3);
+const shown=()=>events.filter(e=>(!$('country').value||e.country===$('country').value)&&(!$('kind').value||(TAGS.find(x=>x[0].test(e.title))||[0,'อื่นๆ'])[1]===$('kind').value)&&rank(e)<=+$('impact').value);
+const num=v=>{const n=parseFloat(String(v??'').replace(/[,$%]/g,''));return isNaN(n)?null:n};
+const unit=v=>(String(v??'').match(/[%KMBT]$/i)||['ค่าดัชนี/จำนวน'])[0];
+function showDay(k){
+  selected=k;drawCalendar();
+  const list=shown().filter(e=>e.day===k);
+  $('dayTitle').textContent='ประกาศวันที่ '+new Date(k+'T12:00').toLocaleDateString('th-TH',{dateStyle:'long'})+' (เวลาไทย)';
+  clear($('dayTable'));clear($('dayCharts'));
+  addTable($('dayTable'),'ประกาศเศรษฐกิจ '+k,list.map(e=>({'เวลา':time(e.datetime_utc),'ประเทศ':e.country,'รายการ':e.title,'ความสำคัญ':e.impact,'จริง':e.actual,'คาด':e.forecast,'ครั้งก่อน':e.previous,'ผลเทียบคาด':e.surprise,'แหล่ง':e.source})));
+  const box=$('dayCharts');
+  const groups={};
+  list.forEach(e=>{const v=[e.actual,e.forecast,e.previous].find(x=>num(x)!==null);if(v!==undefined)(groups[unit(v)]??=[]).push(e)});
+  Object.entries(groups).forEach(([u,g])=>addChart(box,`จริง / คาด / ครั้งก่อน (${u}) ${k}`,'bar',g.map(e=>e.country+' '+e.title.slice(0,28)),
+    [['จริง','actual'],['คาด','forecast'],['ครั้งก่อน','previous']].map(([label,f])=>({label,data:g.map(e=>num(e[f]))}))));
+  const s=list.filter(e=>typeof e.sigma==='number');
+  if(s.length)addChart(box,'ส่วนต่างจากคาด (sigma) '+k,'bar',s.map(e=>e.title.slice(0,28)),[{label:'sigma',data:s.map(e=>e.sigma)}],{indexAxis:'y'});
+  const imp=['High','Medium','Low'];
+  addChart(box,'สัดส่วนความสำคัญ '+k,'doughnut',imp,[{data:imp.map(i=>list.filter(e=>e.impact===i).length)}],{aspectRatio:2});
+}
+/* ข้อมูลที่ค้นรวบรวม ณ 16 ธ.ค. 2026  เวลาเป็น UTC (เว็บแปลงเป็นเวลาไทย)
+   [เวลา, ประเทศ, รายการ, ความสำคัญ H/M, จริง, คาด, ครั้งก่อน, แหล่ง] */
+const DATA=[
+['11-02T15:00','US','ISM Manufacturing PMI (ต.ค.)','H','55.5','','54.5','ISM / ndfxbonus'],
+['11-04T15:00','US','ISM Services PMI (ต.ค.)','H','54.5','','','ISM'],
+['11-05T12:00','GB','BoE Bank Rate decision','H','4.00%','','3.75%','BoE / สื่อ'],
+['11-06T13:30','US','Nonfarm Payrolls (ต.ค.)','H','165K','','','BLS / สื่อ'],
+['11-06T13:30','US','Unemployment rate (ต.ค.)','H','4.1%','','','BLS / สื่อ'],
+['11-10T13:30','US','CPI m/m (ต.ค.)','H','0.4%','','','BLS'],
+['11-10T13:30','US','Core CPI m/m (ต.ค.)','H','0.3%','','','BLS'],
+['11-18T07:00','GB','CPI y/y (ต.ค.)','H','3.6%','3.6%','3.5%','ONS / FinanceCalendar'],
+['11-23T09:00','EU','Manufacturing PMI flash (พ.ย.)','M','52.9','52.8','52.7','S&P Global / สื่อ'],
+['11-23T09:00','EU','Services PMI flash (พ.ย.)','M','51.2','51.8','51.4','S&P Global / สื่อ'],
+['12-01T09:00','EU','Manufacturing PMI final (พ.ย.)','M','53.0','52.9','52.7','S&P Global / สื่อ'],
+['12-01T10:00','EU','CPI y/y flash (พ.ย.)','H','3.7%','3.9%','4.0%','Eurostat'],
+['12-01T15:00','US','ISM Manufacturing PMI (พ.ย.)','H','55.4','55.0','55.5','ISM'],
+['12-03T09:00','EU','Composite PMI final (พ.ย.)','M','51.9','51.7','51.7','S&P Global / สื่อ'],
+['12-03T15:00','US','ISM Services PMI (พ.ย.)','H','55.8','','54.5','ISM'],
+['12-04T03:30','TH','CPI y/y (พ.ย.)','H','3.13%','3.55%','3.90%','กระทรวงพาณิชย์ / Bangkok Post'],
+['12-04T03:30','TH','Core CPI y/y (พ.ย.)','M','1.59%','','1.58%','กระทรวงพาณิชย์ / Investing.com'],
+['12-04T13:30','US','Nonfarm Payrolls (พ.ย.)','H','-6K','','','BLS'],
+['12-04T13:30','US','Unemployment rate (พ.ย.)','H','4.0%','','4.1%','BLS'],
+['12-09T19:00','US','Fed funds rate decision (กรอบบน)','H','4.25%','4.25%','4.00%','Federal Reserve'],
+['12-10T13:30','US','CPI y/y (พ.ย.)','H','3.7%','3.7%','','BLS / FinanceCalendar'],
+['12-10T13:30','US','CPI m/m (พ.ย.)','H','-0.1%','','0.4%','BLS'],
+['12-10T13:30','US','Core CPI y/y (พ.ย.)','H','2.9%','2.9%','','BLS / สื่อ'],
+['12-16T07:00','GB','CPI y/y (พ.ย.)','H','','3.7%','3.6%','ONS'],
+['12-16T09:00','EU','Manufacturing PMI flash (ธ.ค.)','M','','53.0','53.0','S&P Global / สื่อ'],
+['12-17T10:00','EU','CPI y/y final (พ.ย.)','M','','3.7%','3.7%','Eurostat'],
+['12-17T12:00','GB','BoE Bank Rate decision','H','','','4.00%','BoE'],
+['12-17T13:15','EU','ECB deposit rate decision','H','','2.75%','2.50%','ECB / สื่อ'],
+['12-17T23:30','JP','National core CPI y/y (พ.ย.)','H','','2.6%','2.2%','สถิติญี่ปุ่น / Reuters'],
+['12-18T03:00','JP','BoJ policy rate decision','H','','1.50%','1.25%','BoJ / Reuters'],
+['12-23T07:00','TH','อัตราดอกเบี้ยนโยบาย ธปท. (rate decision)','H','','','1.00%','ธปท.'],
+['2027-01-08T13:30','US','Nonfarm Payrolls (ธ.ค.)','H','','','-6K','BLS'],
+['2027-01-08T13:30','US','Unemployment rate (ธ.ค.)','H','','','4.0%','BLS'],
+['2027-01-13T13:30','US','CPI y/y (ธ.ค.)','H','','','3.7%','BLS'],
+['2027-01-22T03:00','JP','BoJ policy rate decision','H','','','','BoJ'],
+['2027-01-27T19:00','US','Fed funds rate decision (กรอบบน)','H','','','4.25%','Federal Reserve']
+];
+function loadCalendar(){
+  const list=DATA.map(([t,country,title,i,actual,forecast,previous,source])=>{
+    const a=num(actual),f=num(forecast);
+    return {datetime_utc:new Date((t.startsWith('2027')?t:'2026-'+t)+':00Z').toISOString(),country,title,impact:i==='H'?'High':'Medium',actual,forecast,previous,source,
+      surprise:a===null||f===null?'':a>f?'สูงกว่าคาด':a<f?'ต่ำกว่าคาด':'ตามคาด'};
+  }).sort((a,b)=>Date.parse(a.datetime_utc)-Date.parse(b.datetime_utc));
+  return list;
+}
+function setEvents(list,jump){
+  events=list.map(e=>({...e,day:dayKey(e.datetime_utc)}));
+  const sel=$('country'),have=new Set([...sel.options].map(o=>o.value));
+  [...new Set(events.map(e=>e.country))].sort().forEach(c=>have.has(c)||sel.add(new Option(c,c)));
+  if(jump){view=new Date();selected=dayKey(Date.now())}
+  redraw();
+}
+function redraw(){
+  if(selected&&shown().some(e=>e.day===selected))return showDay(selected);
+  clear($('dayTable'));clear($('dayCharts'));$('dayTitle').textContent='เลือกวันในปฏิทิน';drawCalendar();
+}
+function fromServer(e){
+  const f=v=>v==null?'':v+(e.scale||'')+(e.unit==='%'?'%':''),a=e.actual,c=e.forecast;
+  return {datetime_utc:e.date,country:e.country,title:e.title+(e.period?` (${e.period})`:'')+(e.unit&&e.unit!=='%'?` [${e.unit}]`:''),
+    impact:['Low','Medium','High'][(e.importance??-1)+1],actual:f(a),forecast:f(c),previous:f(e.previous),source:e.source||'TradingView',
+    surprise:a==null||c==null?'':a>c?'สูงกว่าคาด':a<c?'ต่ำกว่าคาด':'ตามคาด'};
+}
+let live=false,busy=false;
+async function refresh(force){
+  if(busy)return;busy=true;
+  if(!live)$('status').textContent='กำลังดึงข้อมูล…';
+  try{
+    const r=await fetch('data.json?t='+Date.now());
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const j=await r.json();
+    if(!j.events.length)throw new Error(j.error||'ไม่มีข้อมูล');
+    setEvents(j.events.map(fromServer),!live);live=true;
+    $('status').textContent=`ข้อมูลจากปฏิทิน TradingView ย้อนหลังและล่วงหน้า 6 เดือน · ดึงล่าสุด ${new Date(j.fetched*1000).toLocaleString('th-TH')}`+(j.error?` · ${j.error} (แสดงข้อมูลที่เก็บไว้)`:'');
+  }catch(err){
+    if(!live)setEvents(loadCalendar(),true);
+    $('status').textContent=`ดึงข้อมูลสดไม่ได้ (${err.message}) · ${live?'แสดงข้อมูลรอบก่อน':'แสดงข้อมูลตัวอย่างที่ฝังในไฟล์ ให้ตรวจผลการรันในแท็บ Actions บน GitHub'}`;
+  }finally{busy=false}
+}
+
+/* ข้อมูลย้อนหลัง */
+const NAMES={US:'สหรัฐฯ',TH:'ไทย',XM:'ยูโรโซน',GB:'อังกฤษ',JP:'ญี่ปุ่น',CN:'จีน',IN:'อินเดีย',KR:'เกาหลีใต้',AU:'ออสเตรเลีย'};
+async function series(id){
+  const r=await fetch(`https://api.db.nomics.world/v22/series/${id}?observations=1`);
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const json=await r.json();
+  const s=json.series.docs[0];
+  return new Map(s.period.map((p,i)=>[p,typeof s.value[i]==='number'?s.value[i]:null]).filter(x=>x[1]!==null));
+}
+async function historyBlock(title,defs,type,change){
+  const box=document.createElement('div');$('history').appendChild(box);
+  const res=await Promise.allSettled(defs.map(d=>series(d[1])));
+  const ok=[],bad=[];
+  res.forEach((r,i)=>{
+    if(r.status!=='fulfilled'){bad.push(defs[i][0]);return}
+    let m=r.value;
+    if(change){const a=[...m];m=new Map(a.slice(1).map(([p,v],j)=>[p,Math.round(v-a[j][1])]))}
+    ok.push([defs[i][0],m]);
+  });
+  if(bad.length)box.innerHTML=`<p class="note">${esc(title)}: โหลดไม่ได้สำหรับ ${esc(bad.join(', '))}</p>`;
+  if(!ok.length)return;
+  const periods=[...new Set(ok.flatMap(([,m])=>[...m.keys()]))].sort().slice(-24);
+  const g=document.createElement('div');g.className='grid';box.appendChild(g);
+  addTable(g,title,[...periods].reverse().map(p=>Object.fromEntries([['งวด',p],...ok.map(([n,m])=>[n,m.get(p)??null])])));
+  addChart(g,title+' – แนวโน้ม',type,periods,ok.map(([label,m])=>({label,data:periods.map(p=>m.get(p)??null)})));
+  if(ok.length>1){
+    const last=ok.map(([,m])=>[...m.keys()].sort().pop());
+    addChart(g,title+' – ค่าล่าสุด','bar',ok.map(([n],i)=>`${n} (${last[i]})`),[{label:'%',data:ok.map(([,m],i)=>m.get(last[i]))}],{indexAxis:'y'});
+  }
+}
+async function worldBank(title,ind){
+  const box=document.createElement('div');$('history').appendChild(box);
+  const names={US:'สหรัฐฯ',CN:'จีน',TH:'ไทย',XC:'ยูโรโซน',GB:'อังกฤษ',JP:'ญี่ปุ่น',IN:'อินเดีย',KR:'เกาหลีใต้',AU:'ออสเตรเลีย'};
+  try{
+    const r=await fetch(`https://api.worldbank.org/v2/country/USA;CHN;THA;EMU;GBR;JPN;IND;KOR;AUS/indicator/${ind}?format=json&per_page=500&date=2012:${new Date().getFullYear()}`);
+    const rows=(await r.json())[1].filter(x=>x.value!==null);
+    const years=[...new Set(rows.map(x=>x.date))].sort();
+    const series=Object.entries(names).map(([c,n])=>[n,new Map(rows.filter(x=>x.country.id===c).map(x=>[x.date,+x.value.toFixed(2)]))]).filter(x=>x[1].size);
+    box.className='grid';
+    addTable(box,title,[...years].reverse().map(y=>Object.fromEntries([['ปี',y],...series.map(([n,m])=>[n,m.get(y)??null])])));
+    addChart(box,title+' – แนวโน้ม','line',years,series.map(([label,m])=>({label,data:years.map(y=>m.get(y)??null)})));
+  }catch(e){box.innerHTML=`<p class="note">${esc(title)}: โหลดจาก World Bank ไม่ได้</p>`}
+}
+const each=f=>Object.entries(NAMES).map(([c,n])=>[n,f(c)]);
+
+[...TAGS.map(x=>x[1]),'อื่นๆ'].forEach(t=>$('kind').add(new Option(t,t)));
+['country','kind','impact'].forEach(id=>$(id).onchange=redraw);
+$('refresh').onclick=()=>refresh(true);
+const move=n=>{const d=new Date(view.getFullYear(),view.getMonth()+n,1),t=new Date();if(Math.abs((d.getFullYear()-t.getFullYear())*12+d.getMonth()-t.getMonth())<=6){view=d;drawCalendar()}};
+$('prev').onclick=()=>move(-1);
+$('next').onclick=()=>move(1);
+drawCalendar();
+refresh();
+setInterval(refresh,5*60*1000);
+historyBlock('อัตราดอกเบี้ยนโยบาย (%)',each(c=>'BIS/WS_CBPOL/M.'+c),'line');
+historyBlock('เงินเฟ้อ CPI เทียบปีก่อน (%)',each(c=>`BIS/WS_LONG_CPI/M.${c}.771`),'line');
+historyBlock('การจ้างงานนอกภาคเกษตรสหรัฐฯ เปลี่ยนแปลงรายเดือน (พันตำแหน่ง)',[['สหรัฐฯ','BLS/ce/CES0000000001']],'bar',true);
+historyBlock('PMI ภาคการผลิต ISM สหรัฐฯ',[['สหรัฐฯ','ISM/pmi/pm']],'line');
+worldBank('การเติบโตของ GDP ที่แท้จริง (% ต่อปี)','NY.GDP.MKTP.KD.ZG');
+worldBank('อัตราว่างงาน (% ของกำลังแรงงาน)','SL.UEM.TOTL.ZS');
+</script>
+</body>
+</html>
