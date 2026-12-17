@@ -26,7 +26,8 @@ button{cursor:pointer;border-color:var(--acc);color:var(--acc)}
 .wrap{overflow:auto;max-height:420px}
 table{border-collapse:collapse;width:100%;white-space:nowrap}
 th,td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:16px;margin-top:16px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:16px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
 .note{color:var(--mute);font-size:13px}
 main{max-width:1400px}
 .top{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:16px}
@@ -100,18 +101,53 @@ function addTable(box,title,rows){
 }
 /* กราฟ + PNG (พื้นหลังขาว) */
 const whiteBg={id:'bg',beforeDraw(c){const x=c.ctx;x.save();x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.restore()}};
+const valueLabels={id:'vals',afterDatasetsDraw(c){
+  if(c.config.type!=='bar')return;
+  const x=c.ctx,h=c.options.indexAxis==='y';x.save();x.fillStyle='#14283c';x.font=`${Chart.defaults.font.size}px sans-serif`;
+  c.data.datasets.forEach((s,i)=>{if(!c.isDatasetVisible(i))return;c.getDatasetMeta(i).data.forEach((bar,j)=>{
+    const v=s.data[j];if(v===null||v===undefined)return;
+    x.textAlign=h?(v<0?'right':'left'):'center';x.textBaseline=h?'middle':(v<0?'top':'bottom');
+    x.fillText(v.toLocaleString(),bar.x+(h?(v<0?-6:6):0),bar.y+(h?0:(v<0?4:-4)));
+  })});x.restore();
+}};
 function addChart(box,title,type,labels,datasets,extra={}){
-  const d=document.createElement('div');
-  d.innerHTML=`<div class="bar"><h3>${esc(title)}</h3><button>ดาวน์โหลด PNG</button></div><canvas></canvas>`;
+  const d=document.createElement('div');d.style.minWidth='0';
+  const round=type==='doughnut',flat=type==='bar'&&(labels.length>3||extra.indexAxis==='y');
+  const height=flat?Math.max(340,labels.length*(datasets.length*17+12)+110):340;
+  d.innerHTML=`<div class="bar"><h3>${esc(title)}</h3><button>ดาวน์โหลด PNG</button></div><div style="position:relative;height:${height}px"><canvas></canvas></div>`;
   box.appendChild(d);
-  const round=type==='doughnut';
-  const chart=new Chart(d.querySelector('canvas'),{type,plugins:[whiteBg],
-    data:{labels,datasets:datasets.map((s,i)=>({backgroundColor:round?COLORS:COLORS[i%9],borderColor:round?'#fff':COLORS[i%9],pointRadius:0,...s}))},
-    options:{color:'#14283c',animation:false,plugins:{title:{display:true,text:title,color:'#14283c'}},
-      scales:round?{}:{x:{ticks:{color:'#14283c'}},y:{ticks:{color:'#14283c'}}},...extra}});
-  d.querySelector('button').onclick=()=>{
-    const a=document.createElement('a');a.href=chart.toBase64Image();a.download=title.replace(/[\\/:*?"<>|]/g,'-')+'.png';a.click();
+  Chart.defaults.font.size=13;
+  const config=more=>{
+    const h=flat||extra.indexAxis==='y',tick=()=>({color:'#14283c',autoSkip:type!=='bar'});
+    return {type,plugins:[whiteBg,valueLabels],
+      data:{labels,datasets:datasets.map((s,i)=>({backgroundColor:round?COLORS:COLORS[i%9],borderColor:round?'#fff':COLORS[i%9],pointRadius:type==='line'?3:0,...s}))},
+      options:{color:'#14283c',animation:false,maintainAspectRatio:false,layout:{padding:{right:h?70:16,left:16,bottom:12}},
+        plugins:{title:{display:true,text:title,color:'#14283c'}},
+        scales:round?{}:{x:{ticks:tick(),grace:h?'8%':0},y:{ticks:tick(),grace:h?0:'8%'}},...extra,...(h?{indexAxis:'y'}:{}),...more}};
   };
+  new Chart(d.querySelector('canvas'),config({}));
+  d.querySelector('button').onclick=()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=1920;canvas.height=Math.max(1080,flat?labels.length*(datasets.length*34+30)+200:0);
+    Chart.defaults.font.size=26;
+    const big=new Chart(canvas,config({responsive:false,devicePixelRatio:1}));
+    const a=document.createElement('a');a.href=big.toBase64Image();a.download=title.replace(/[\\/:*?"<>|]/g,'-')+'.png';a.click();
+    big.destroy();Chart.defaults.font.size=13;
+  };
+}
+function chartTabs(box){
+  const cards=[...box.children],bar=document.createElement('div');
+  bar.style.cssText='grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px';
+  const show=(card,btn)=>{
+    cards.forEach(c=>{c.style.display=!card||c===card?'':'none';c.style.gridColumn=card?'1/-1':''});
+    [...bar.children].forEach(b=>{b.style.background=b===btn?'#0b6e8a':'';b.style.color=b===btn?'#fff':''});
+  };
+  [null,...cards].forEach(card=>{
+    const b=document.createElement('button');
+    b.textContent=card?card.querySelector('h3').textContent.replace(/ \d{4}-\d\d-\d\d$/,'').replace('จริง / คาด / ครั้งก่อน ','ชุด '):'แสดงทั้งหมด';
+    b.onclick=()=>show(card,b);bar.appendChild(b);
+  });
+  box.prepend(bar);show(null,bar.firstChild);
 }
 function clear(box){box.querySelectorAll('canvas').forEach(c=>Chart.getChart(c)?.destroy());box.innerHTML=''}
 
@@ -130,7 +166,7 @@ function drawCalendar(){
     b.onclick=()=>showDay(k);cal.appendChild(b);
   }
   const prefix=`${y}-${String(m+1).padStart(2,'0')}`,box=$('list');box.innerHTML='';
-  shown().filter(e=>e.day.startsWith(prefix)).sort((a,c)=>new Date(c.datetime_utc)-new Date(a.datetime_utc)).forEach(e=>{
+  shown().filter(e=>{const t=dayKey(Date.now());return e.day.startsWith(prefix)&&(!t.startsWith(prefix)||e.day>=t)}).sort((a,c)=>new Date(a.datetime_utc)-new Date(c.datetime_utc)).forEach(e=>{
     const d=document.createElement('div');
     d.innerHTML=`<b>${esc(e.day.slice(8))} · ${time(e.datetime_utc)} · ${esc(e.country)}</b><br>${esc(e.title)}<br><span class="note">จริง ${esc(e.actual||'–')} / คาด ${esc(e.forecast||'–')} / ก่อน ${esc(e.previous||'–')}</span>`;
     d.onclick=()=>showDay(e.day);box.appendChild(d);
@@ -152,12 +188,13 @@ function showDay(k){
   const box=$('dayCharts');
   const groups={};
   list.forEach(e=>{const v=[e.actual,e.forecast,e.previous].find(x=>num(x)!==null);if(v!==undefined)(groups[unit(v)]??=[]).push(e)});
-  Object.entries(groups).forEach(([u,g])=>addChart(box,`จริง / คาด / ครั้งก่อน (${u}) ${k}`,'bar',g.map(e=>e.country+' '+e.title.slice(0,28)),
+  Object.entries(groups).forEach(([u,g])=>addChart(box,`จริง / คาด / ครั้งก่อน (${u}) ${k}`,'bar',g.map(e=>{const t=e.country+' '+e.title;return t.length>55?t.slice(0,54)+'…':t}),
     [['จริง','actual'],['คาด','forecast'],['ครั้งก่อน','previous']].map(([label,f])=>({label,data:g.map(e=>num(e[f]))}))));
   const s=list.filter(e=>typeof e.sigma==='number');
   if(s.length)addChart(box,'ส่วนต่างจากคาด (sigma) '+k,'bar',s.map(e=>e.title.slice(0,28)),[{label:'sigma',data:s.map(e=>e.sigma)}],{indexAxis:'y'});
   const imp=['High','Medium','Low'];
   addChart(box,'สัดส่วนความสำคัญ '+k,'doughnut',imp,[{data:imp.map(i=>list.filter(e=>e.impact===i).length)}],{aspectRatio:2});
+  chartTabs(box);
 }
 /* ข้อมูลที่ค้นรวบรวม ณ 16 ธ.ค. 2026  เวลาเป็น UTC (เว็บแปลงเป็นเวลาไทย)
    [เวลา, ประเทศ, รายการ, ความสำคัญ H/M, จริง, คาด, ครั้งก่อน, แหล่ง] */
